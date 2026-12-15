@@ -27,6 +27,11 @@ export class NoteService {
     });
   }
 
+  async count(userId: number) {
+    const count = await this.prismaService.note.count({ where: { userId } });
+    return { count };
+  }
+
   async findOne(id: number , userId: number) {
     const note = await this.prismaService.note.findFirst({ where: { id } });
     if(!note) {

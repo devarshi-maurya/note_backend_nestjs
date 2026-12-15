@@ -9,6 +9,7 @@ This is a REST API for user registration, login, and managing private notes. It 
 - Prisma 7 ORM
 - PostgreSQL
 - JWT bearer authentication
+- Role-based authorization
 - bcrypt for password hashing
 - class-validator for request validation
 - Swagger for API documentation
@@ -23,6 +24,7 @@ The application listens on `PORT` or port `3000` by default. Swagger UI is mount
 | Framework | `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` |
 | Validation | `class-validator`, `ValidationPipe` |
 | Authentication | `@nestjs/jwt`, JWT bearer tokens |
+| Authorization | NestJS guards, `@Roles()` metadata |
 | Password hashing | `bcrypt` |
 | ORM | Prisma 7 and `@prisma/client` |
 | Database | PostgreSQL |
@@ -50,9 +52,18 @@ nest/
 │   │   └── dto/
 │   │       ├── register.dto.ts    # Registration payload validation
 │   │       └── login.dto.ts       # Login payload validation
+│   ├── common/
+│   │   ├── decorators/
+│   │   │   └── roles.decorators.ts # Declares required route roles
+│   │   └── guards/
+│   │       └── roles.guards.ts      # Validates roles from JWT claims
 │   ├── user/
 │   │   ├── user.service.ts        # User database operations
 │   │   └── user.module.ts         # User service export
+│   ├── admin/
+│   │   ├── admin.controller.ts    # ADMIN-only user listing endpoint
+│   │   ├── admin.service.ts       # Admin user listing and count
+│   │   └── admin.module.ts        # Admin module wiring
 │   ├── note/
 │   │   ├── note.controller.ts     # Protected note endpoints
 │   │   ├── note.service.ts        # Note database operations and ownership checks
@@ -96,9 +107,10 @@ The generated Prisma client is created using the PostgreSQL connection string su
 1. NestJS receives an HTTP request.
 2. Global `ValidationPipe` validates DTO fields.
 3. `AuthGuard` validates the bearer JWT for protected note routes.
-4. The controller extracts the request payload and JWT user ID.
-5. The service performs Prisma operations and ownership checks.
-6. Prisma converts database operations into PostgreSQL queries.
+4. `RolesGuard` compares required route roles with the `role` claim in the verified JWT.
+5. The controller extracts the request payload and JWT user ID.
+6. The service performs Prisma operations and ownership checks.
+7. Prisma converts database operations into PostgreSQL queries.
 
 ## 5. Database schema
 
@@ -110,6 +122,7 @@ The generated Prisma client is created using the PostgreSQL connection string su
 | `name` | `String` | Required |
 | `email` | `String` | Required and unique |
 | `password` | `String` | Stores the bcrypt password hash |
+| `role` | `Role` | Defaults to `USER`; values are `USER` or `ADMIN` |
 | `createdAt` | `DateTime` | Defaults to current time |
 | `updatedAt` | `DateTime` | Automatically updated |
 | `notes` | `Note[]` | One-to-many relationship |
@@ -127,6 +140,19 @@ The generated Prisma client is created using the PostgreSQL connection string su
 | `user` | `User` | Belongs-to relationship |
 
 One user can have many notes. A note belongs to one user.
+
+### Role enum
+
+The Prisma schema defines:
+
+```prisma
+enum Role {
+  USER
+  ADMIN
+}
+```
+
+New users receive `USER` by default. Roles are stored in PostgreSQL and are copied into the JWT when the user registers or logs in.
 
 ## 6. API endpoints
 
@@ -184,12 +210,49 @@ Validation rules:
 }
 ```
 
-The JWT payload contains the user's email and numeric user ID:
+The JWT payload contains the user's email, numeric user ID, and role:
 
 - `email`: user email
 - `sub`: user ID
+- `role`: `USER` or `ADMIN`
 
 The configured token lifetime is one hour.
+
+### Testing protected endpoints in Swagger
+
+The protected note controller is configured with Swagger bearer authentication:
+
+1. Start the server with `npm run start:dev`.
+2. Open `http://localhost:3000/api`.
+3. Call `POST /api/register` or `POST /api/login`.
+4. Copy the `access_token` value from the response.
+5. Click **Authorize** at the top-right of Swagger UI.
+6. Enter the JWT in the available bearer-auth field.
+7. Click **Authorize**, then **Close**.
+8. Open a protected note endpoint and click **Try it out**.
+
+Swagger sends the JWT with each protected request in this header:
+
+```http
+Authorization: Bearer <access_token>
+```
+
+Use the following Swagger parameter fields:
+
+- `:id` is a path parameter. Enter only the numeric note ID.
+- `take` and `skip` are query parameters on `GET /api/note/all`.
+- `POST /api/note/create` and `PATCH /api/note/:id` use the JSON request body.
+- `count` and `delete` endpoints do not require a JSON body.
+
+If Swagger does not show the **Authorize** button, restart the server after the Swagger configuration has changed and refresh the browser with a hard reload.
+
+### Admin endpoint
+
+| Method | Route | Required role | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/admin/users` | `ADMIN` | Return the user list and total user count |
+
+This route requires both a valid bearer JWT and an `ADMIN` role claim. New accounts are assigned `USER` by default, and registration does not accept a role field. To use the admin endpoint, promote the account through a trusted database/admin operation, then log in again and use the newly issued token in Swagger's **Authorize** dialog. A token issued before the role change still contains the old role and will receive `403 Forbidden`.
 
 ### Protected note routes
 
@@ -203,6 +266,7 @@ Authorization: Bearer <jwt>
 | --- | --- | --- |
 | `POST` | `/api/note/create` | Create a note for the authenticated user |
 | `GET` | `/api/note/all?take=10&skip=0` | List the authenticated user's notes |
+| `GET` | `/api/note/count` | Count all notes owned by the authenticated user |
 | `GET` | `/api/note/:id` | Read one owned note |
 | `PATCH` | `/api/note/:id` | Update one owned note |
 | `DELETE` | `/api/note/:id` | Delete one owned note |
@@ -237,12 +301,31 @@ Both fields are optional because `UpdateNoteDto` is generated as a partial type:
 - `AuthModule` registers a globally available JWT module.
 - JWT signing and verification use `JWT_SECRET`.
 - `AuthGuard` requires the `Authorization` header in `Bearer <token>` format.
-- The user ID is extracted from `payload.sub` and attached to `request.user`.
+- The verified JWT payload is attached to `request.user`.
+- The user ID is read from `payload.sub`.
+- The current role used for authorization is read from `payload.role`; `RolesGuard` does not query Prisma for the role.
+- `Roles(...roles)` marks a route or controller with the roles allowed to access it.
+- `RolesGuard` allows unrestricted routes, requires a `sub` claim, requires a `role` claim, and rejects roles that are not in the required role list.
 - Note list operations filter by `userId`.
 - Read and update operations verify that the note belongs to the authenticated user.
 - Delete operations include `userId` in the Prisma delete filter.
 
 Unauthenticated or invalid JWT requests return `401 Unauthorized`. Notes belonging to another user return `403 Forbidden` for read/update operations.
+
+Authenticated users without the required JWT role return `403 Forbidden`. A JWT that is missing `sub` or `role` is rejected with `401 Unauthorized`.
+
+Example role metadata:
+
+```typescript
+@Roles('ADMIN')
+@UseGuards(AuthGuard, RolesGuard)
+@Get('admin-resource')
+getAdminResource() {
+  // ...
+}
+```
+
+Note: the role encoded in the JWT remains unchanged until the user logs in or registers again. If a database role is changed, existing tokens should be revoked or the application should use a short token lifetime and reissue tokens after role updates.
 
 ## 8. Environment variables
 
@@ -333,7 +416,7 @@ After startup:
 - the migration directory
 - `DATABASE_URL` for the datasource
 
-Migration files are stored in `prisma/migrations`. The migration history includes initial user setup, note table creation, note title field changes, and removal of a prior unique constraint.
+Migration files are stored in `prisma/migrations`. The migration history includes initial user setup, note table creation, note title field changes, removal of a prior unique constraint, and addition of the `Role` enum and `User.role` field.
 
 ## 11. Testing
 
@@ -373,7 +456,7 @@ Format source and test files:
 npm run format
 ```
 
-The repository includes service/controller and an end-to-end test shell. Several service unit tests currently only verify that a service instance can be constructed. The tests should be expanded with mocked Prisma and JWT dependencies for complete behavior coverage.
+The repository includes service/controller and an end-to-end test shell. Several service unit tests currently only verify that a service instance can be constructed. Tests should be expanded with mocked Prisma and JWT dependencies for authentication, JWT role claims, role guards, and note ownership behavior.
 
 ## 12. Available npm scripts
 
@@ -396,8 +479,9 @@ The repository includes service/controller and an end-to-end test shell. Several
 
 The following implementation details should be understood before extending or deploying the project:
 
-- Login password verification uses an asynchronous bcrypt callback; it should be changed to `await bcrypt.compare(...)` for reliable control flow.
+- Login password verification now uses `await bcrypt.compare(...)`.
 - JWT and database configuration are required at startup, with `JWT_SECRET` and `DATABASE_URL` loaded through environment variables.
+- Role authorization depends on the `role` claim present in the JWT. Existing tokens issued before role claims were added will not pass routes protected by `RolesGuard` until the user obtains a new token.
 - Note read/update operations first load the note without a `userId` filter, then perform an ownership check. For stronger query-level isolation, add `where: { id, userId }`.
 - Delete currently catches every Prisma error and maps it to `404 Not Found`, which can hide unexpected database failures.
 - Existing unit tests have constructor-only coverage and may not exercise real controller or service behavior.

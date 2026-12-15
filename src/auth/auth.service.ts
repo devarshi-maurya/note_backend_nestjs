@@ -29,11 +29,14 @@ export class AuthService {
             password: hashedPassword,
         });
 
-        const payload = { email: newUser.email, sub: newUser.id };
+        const payload = {
+            email: newUser.email,
+            sub: newUser.id,
+            role: newUser.role,
+        };
         return {
             access_token: await this.jwtService.signAsync(payload),
         }
-        return newUser;
    
     }
 
@@ -43,13 +46,19 @@ export class AuthService {
             throw new ConflictException('Email or pwd does not exist');
         }
 
-        bcrypt.compare(loginDto.password, user.password, (err, result) => {         
-            if (!result) {
-                throw new ConflictException('Email or pwd does not exist');
-            }
-        });
-
-        const payload = { email: user.email, sub: user.id };
+        const passwordMatches = await bcrypt.compare(
+            loginDto.password,
+            user.password,
+        );
+        if (!passwordMatches) {
+            throw new ConflictException('Email or pwd does not exist');
+        }
+        
+        const payload = {
+            email: user.email,
+            sub: user.id,
+            role: user.role,
+        };
         return {
             access_token: await this.jwtService.signAsync(payload),
         }

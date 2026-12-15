@@ -29,7 +29,11 @@ export class AuthGuard implements CanActivate {
     try {
       const payload = await this.jwtService.verifyAsync(token);
 
-      request['user'] = payload;
+      request['user'] = payload as {
+        email: string;
+        sub: number;
+        role: string;
+      };
     } catch {
       throw new UnauthorizedException('Invalid or expired token');
     }

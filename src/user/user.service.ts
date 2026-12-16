@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { RegiserDto } from '../auth/dto/register.dto.js';
 @Injectable()
 export class UserService {
 
@@ -12,8 +11,4 @@ export class UserService {
         return user;
     }
 
-    async createUser(registerDto: RegiserDto) {
-        const user = await this.prismaService.user.create({ data: registerDto });
-        return user;
-    }
 }

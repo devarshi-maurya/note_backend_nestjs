@@ -14,6 +14,11 @@ export class AdminService {
                     email: true,
                     role: true,
                     createdAt: true,
+                    _count: {
+                    select: {
+                        notes: true,
+                    },
+                },
                 },
                 orderBy: {
                     createdAt: 'desc',

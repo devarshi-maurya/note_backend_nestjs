@@ -2,9 +2,15 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { ValidationPipe } from '@nestjs/common/pipes/index.js';
+import * as express from 'express';
+import { join } from 'path';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.use(
+    '/uploads',
+    express.static(join(process.cwd(), 'uploads')),
+  );
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

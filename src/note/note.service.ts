@@ -21,11 +21,17 @@ export class NoteService {
     });
   }
 
-  async findAll({ take, skip }: { take?: number; skip?: number }, userId: number) {
-    return await this.prismaService.note.findMany({
+  async findAll(
+    { take, skip }: { take: number; skip: number },
+    userId: number,
+  ) {
+    return this.prismaService.note.findMany({
       where: { userId },
       take,
       skip,
+      orderBy: {
+        updatedAt: "desc",
+      },
     });
   }
 
